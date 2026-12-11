@@ -1,0 +1,5 @@
+# 著作物の原文・平文データは公開リポジトリに入れない
+source/
+data/
+tools/_debug.txt
+node_modules/
