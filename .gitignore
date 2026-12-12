@@ -2,4 +2,5 @@
 source/
 data/
 tools/_debug.txt
+tools/_check.txt
 node_modules/

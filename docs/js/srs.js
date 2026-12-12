@@ -13,11 +13,28 @@ export const MODES = {
 let progress = load();
 
 function load() {
+  let p;
   try {
-    return JSON.parse(localStorage.getItem(STORE_KEY)) || {};
+    p = JSON.parse(localStorage.getItem(STORE_KEY)) || {};
   } catch {
     return {};
   }
+  return migrate(p);
+}
+
+// 試作版の ID ("minso-12") を現在の形式 ("minso-民訴12") に直す
+function migrate(p) {
+  let changed = false;
+  for (const k of Object.keys(p)) {
+    const m = k.match(/^minso-(\d+)\|(.+)$/);
+    if (!m) continue;
+    const nk = `minso-民訴${m[1]}|${m[2]}`;
+    if (!p[nk] || (p[k].last || 0) > (p[nk].last || 0)) p[nk] = p[k];
+    delete p[k];
+    changed = true;
+  }
+  if (changed) localStorage.setItem(STORE_KEY, JSON.stringify(p));
+  return p;
 }
 
 function save() {
@@ -92,7 +109,7 @@ export function importProgress(text) {
   const obj = JSON.parse(text);
   if (obj.app !== 'ronsho' || typeof obj.progress !== 'object') throw new Error('このファイルは読み込めません');
   // 新しい方の記録を残してマージする
-  for (const [k, v] of Object.entries(obj.progress)) {
+  for (const [k, v] of Object.entries(migrate({ ...obj.progress }))) {
     if (!progress[k] || (v.last || 0) > (progress[k].last || 0)) progress[k] = v;
   }
   save();

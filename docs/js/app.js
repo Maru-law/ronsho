@@ -27,6 +27,8 @@ const ICONS = {
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
 };
 const icon = (name) => h('span', { html: ICONS[name], style: 'display:contents' });
 
@@ -53,7 +55,8 @@ const state = {
 };
 
 function loadOpts() {
-  const d = { mode: 'title', chapter: '', filter: 'all', order: 'seq' };
+  // unit: 答えを出す単位 (sentence: 1文ずつ / clause: 「、」ごと)、theme: system / light / dark
+  const d = { mode: 'title', chapter: '', filter: 'all', order: 'seq', unit: 'sentence', theme: 'system' };
   try { return { ...d, ...JSON.parse(localStorage.getItem(OPT_STORE)) }; } catch { return d; }
 }
 function saveOpts() { localStorage.setItem(OPT_STORE, JSON.stringify(state.opts)); }
@@ -61,7 +64,9 @@ function saveOpts() { localStorage.setItem(OPT_STORE, JSON.stringify(state.opts)
 const subject = () => state.data.subjects.find((s) => s.key === state.subjectKey) || state.data.subjects[0];
 const itemById = (id) => subject().items.find((it) => it.id === id);
 const chapters = () => [...new Set(subject().items.map((it) => it.chapter))];
-const label = (it) => `${subject().prefix}${it.no}`;
+// 保存された範囲が今の科目にないときは「すべて」扱い
+const currentChapter = () => (chapters().includes(state.opts.chapter) ? state.opts.chapter : '');
+const label = (it) => `${it.prefix}${it.no}`;
 
 // 出題される文の並び: 題名モードは問題提起を含む全文、問題提起モードは本文のみ
 const answerOf = (it, mode) => (mode === 'title' ? [...it.q.map((t) => ({ t, q: true })), ...it.a.map((t) => ({ t }))] : it.a.map((t) => ({ t })));
@@ -140,9 +145,9 @@ function render() {
 }
 
 // ---------- home ----------
-function dueCards() {
+function dueCards(s = subject()) {
   const out = [];
-  for (const it of subject().items) {
+  for (const it of s.items) {
     for (const mode of Object.keys(srs.MODES)) {
       if (srs.isDue(srs.getCard(it.id, mode))) out.push({ id: it.id, mode, due: srs.getCard(it.id, mode).due });
     }
@@ -151,7 +156,8 @@ function dueCards() {
 }
 
 function selectedCards() {
-  const { mode, chapter, filter, order } = state.opts;
+  const { mode, filter, order } = state.opts;
+  const chapter = currentChapter();
   let items = subject().items.filter((it) => !chapter || it.chapter === chapter);
   if (filter === 'notyet') items = items.filter((it) => srs.status(it.id, mode) !== 'mastered');
   if (filter === 'new') items = items.filter((it) => srs.status(it.id, mode) === 'new');
@@ -188,11 +194,25 @@ function renderHome() {
   const due = dueCards();
   const cards = selectedCards();
   const { opts } = state;
+  const chapter = currentChapter();
 
+  // 科目タブ (横スクロール)。今日の復習がある科目には件数を出す
   const subjectTabs = state.data.subjects.length > 1
-    ? h('div', { class: 'field' }, seg(state.data.subjects.map((x) => [x.key, x.label]), s.key, (v) => {
-      state.subjectKey = v; state.opts.chapter = ''; setOpt('subject', v);
-    }))
+    ? h('nav', { class: 'tabs', role: 'tablist', 'aria-label': '科目' },
+      state.data.subjects.map((x) => {
+        const n = dueCards(x).length;
+        const on = x.key === s.key;
+        return h('button', {
+          type: 'button', role: 'tab', 'aria-selected': String(on), class: on ? 'on' : '',
+          onclick: () => {
+            if (on) return;
+            state.subjectKey = x.key;
+            state.opts.chapter = '';
+            state.listQuery = '';
+            setOpt('subject', x.key);
+          },
+        }, x.label, n ? h('span', { class: 'badge', 'aria-label': `復習${n}件` }, n) : null);
+      }))
     : null;
 
   const progressRows = Object.entries(srs.MODES).map(([mode, m]) => {
@@ -212,6 +232,13 @@ function renderHome() {
     topbar({
       title: `論証暗記・${s.label}`,
       right: [
+        (() => {
+          const dark = document.documentElement.dataset.theme === 'dark';
+          return h('button', {
+            class: 'icon-btn', 'aria-label': dark ? 'ライトモードにする' : 'ダークモードにする',
+            onclick: () => { state.opts.theme = dark ? 'light' : 'dark'; saveOpts(); window.applyTheme(); render(); },
+          }, icon(dark ? 'sun' : 'moon'));
+        })(),
         h('button', { class: 'icon-btn', 'aria-label': '論証一覧', onclick: () => go('list') }, icon('list')),
         h('button', { class: 'icon-btn', 'aria-label': '設定', onclick: () => go('settings') }, icon('gear')),
       ],
@@ -231,11 +258,13 @@ function renderHome() {
         h('div', { class: 'field' }, h('label', { for: 'chap' }, '範囲'),
           h('select', { id: 'chap', onchange: (e) => setOpt('chapter', e.target.value) },
             h('option', { value: '' }, `すべて (${s.items.length})`),
-            chapters().map((c) => h('option', { value: c, selected: c === opts.chapter }, `${c} (${s.items.filter((it) => it.chapter === c).length})`)))),
+            chapters().map((c) => h('option', { value: c, selected: c === chapter }, `${c} (${s.items.filter((it) => it.chapter === c).length})`)))),
         h('div', { class: 'field' }, h('label', {}, '対象'),
           seg([['all', 'すべて'], ['notyet', '覚えていない'], ['new', '未学習']], opts.filter, (v) => setOpt('filter', v))),
         h('div', { class: 'field' }, h('label', {}, '順番'),
           seg([['seq', '番号順'], ['random', 'ランダム']], opts.order, (v) => setOpt('order', v))),
+        h('div', { class: 'field' }, h('label', {}, '答えの出し方（復習にも適用）'),
+          seg([['sentence', '1文ずつ'], ['clause', '「、」ごと']], opts.unit, (v) => setOpt('unit', v))),
         h('button', { class: 'btn primary block', disabled: !cards.length, onclick: () => startSession(cards) },
           cards.length ? `${cards.length}件を始める` : '対象の論証がありません')),
       h('section', { class: 'card' }, h('h2', {}, '進み具合'), progressRows),
@@ -249,6 +278,8 @@ function startSession(cards) {
     total: cards.length,
     idx: 0,
     shown: 0,
+    lastShown: 0,
+    unit: state.opts.unit,
     hint: false,
     results: { good: 0, hard: 0, again: 0 },
     finished: new Set(),
@@ -257,28 +288,59 @@ function startSession(cards) {
   go('study');
 }
 
+// 「、」で区切る。括弧の中の「、」(例: (97条、285条)) では区切らない
+function splitClauses(text) {
+  const out = [];
+  let buf = '';
+  let depth = 0;
+  for (const c of text) {
+    buf += c;
+    if ('(（「『【〔'.includes(c)) depth++;
+    else if (')）」』】〕'.includes(c)) depth = Math.max(0, depth - 1);
+    else if (c === '、' && depth === 0) {
+      out.push(buf);
+      buf = '';
+    }
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+
 function current() {
   const ss = state.session;
   const c = ss.queue[ss.idx];
   if (!c) return null;
   const it = itemById(c.id);
-  return { ...c, it, lines: answerOf(it, c.mode) };
+  const lines = answerOf(it, c.mode);
+  // 表示の単位 (文ごと／「、」ごと) に分けて、各行の先頭の単位番号を持っておく
+  let start = 0;
+  for (const ln of lines) {
+    ln.chunks = ss.unit === 'clause' ? splitClauses(ln.t) : [ln.t];
+    ln.start = start;
+    start += ln.chunks.length;
+  }
+  return { ...c, it, lines, units: start };
+}
+
+function setShown(n) {
+  const ss = state.session;
+  ss.shown = n;
+  ss.lastShown = n;
+  renderStudyInPlace();
 }
 
 function reveal(all = false) {
   const cur = current();
   if (!cur) return;
   const ss = state.session;
-  if (ss.shown >= cur.lines.length) return;
-  ss.shown = all ? cur.lines.length : ss.shown + 1;
-  ss.lastShown = ss.shown;
-  renderStudyInPlace();
+  if (ss.shown >= cur.units) return;
+  setShown(all ? cur.units : ss.shown + 1);
 }
 
 function rate(rating) {
   const ss = state.session;
   const cur = current();
-  if (!cur || ss.shown < cur.lines.length) return;
+  if (!cur || ss.shown < cur.units) return;
   srs.grade(cur.id, cur.mode, rating);
   const k = `${cur.id}|${cur.mode}`;
   if (rating === 'again') {
@@ -293,6 +355,7 @@ function rate(rating) {
   if (rating !== 'again') ss.finished.add(k);
   ss.idx++;
   ss.shown = 0;
+  ss.lastShown = 0;
   ss.hint = false;
   renderStudyInPlace(true);
 }
@@ -301,7 +364,7 @@ function renderStudyInPlace(scrollTop = false) {
   render();
   if (scrollTop) window.scrollTo(0, 0);
   else {
-    const el = app.querySelector('.answer li.fresh');
+    const el = app.querySelector('.answer li.cur');
     if (el) {
       const r = el.getBoundingClientRect();
       const limit = window.innerHeight - 160;
@@ -315,36 +378,56 @@ function quitStudy() {
   go('home');
 }
 
+function promptHead(it) {
+  return h('div', {}, h('span', { class: 'tag' }, label(it)), h('span', { class: 'crumb' }, it.chapter));
+}
+
 function renderStudy() {
   const ss = state.session;
   const cur = current();
   if (!cur) return renderDone();
-  const { it, mode, lines } = cur;
-  const allShown = ss.shown >= lines.length;
+  const { it, mode, lines, units } = cur;
+  const allShown = ss.shown >= units;
   const done = ss.finished.size;
+  const clause = ss.unit === 'clause';
+  const note = it.note ? h('div', { class: 'p-note' }, it.note) : null;
 
   const prompt = mode === 'title'
-    ? h('div', { class: 'prompt' },
-      h('div', {}, h('span', { class: 'tag' }, label(it)), h('span', { class: 'crumb' }, it.chapter)),
-      h('div', { class: 'p-title' }, it.title))
-    : h('div', { class: 'prompt' },
-      h('div', {}, h('span', { class: 'tag' }, label(it)), h('span', { class: 'crumb' }, it.chapter)),
+    ? h('div', { class: 'prompt' }, promptHead(it), h('div', { class: 'p-title' }, it.title), note)
+    : h('div', { class: 'prompt' }, promptHead(it), note,
       h('div', { class: 'p-q' }, it.q.map((t) => h('p', {}, t))),
       allShown ? h('div', { class: 'p-sub' }, it.title) : null);
 
   const answer = h('ol', { class: 'answer', 'aria-live': 'polite' },
     lines.map((ln, i) => {
       const n = String(i + 1);
-      if (i < ss.shown) {
-        return h('li', { class: [ln.q ? 'q' : '', i === ss.lastShown - 1 ? 'fresh' : ''].join(' '), 'data-n': n }, ln.t);
+      const k = Math.max(0, Math.min(ln.chunks.length, ss.shown - ln.start));
+      const isCur = ss.lastShown > ln.start && ss.lastShown <= ln.start + ln.chunks.length;
+      // この行の続きを1単位、まだの行ならその行の最初の単位まで出す
+      const onclick = k < ln.chunks.length ? () => setShown(ln.start + k + 1) : null;
+      if (k === 0) {
+        return h('li', { class: `hidden${ss.shown === ln.start ? ' next' : ''}`, 'data-n': n, onclick },
+          ss.hint
+            ? h('span', {}, h('span', { class: 'hint-text' }, hintOf(ln.t)), '……')
+            : h('span', { class: 'ph', style: `width:${Math.min(100, 25 + ln.t.length / 2)}%` }));
       }
-      const isNext = i === ss.shown;
+      const rest = ln.chunks.slice(k).join('');
       return h('li', {
-        class: `hidden${isNext ? ' next' : ''}`, 'data-n': n,
-        onclick: () => { ss.shown = i + 1; ss.lastShown = ss.shown; renderStudyInPlace(); },
-      }, ss.hint ? h('span', {}, h('span', { class: 'hint-text' }, hintOf(ln.t)), '……') : h('span', { class: 'ph', style: `width:${Math.min(100, 25 + ln.t.length / 2)}%` }));
+        class: [ln.q ? 'q' : '', isCur ? 'cur' : '', k < ln.chunks.length ? 'partial' : ''].join(' '), 'data-n': n, onclick,
+      },
+      ln.chunks.slice(0, k).map((c, j) => h('span', { class: isCur && ln.start + j === ss.lastShown - 1 ? 'fresh' : '' }, c)),
+      k < ln.chunks.length
+        ? (ss.hint
+          ? h('span', { class: 'ph-hint' }, h('span', { class: 'hint-text' }, hintOf(rest)), '……')
+          : h('span', { class: 'ph-inline', style: `width:${Math.min(12, 2 + rest.length / 6)}em` }))
+        : null);
     }));
 
+  const extra = allShown && it.extra
+    ? h('div', { class: 'extra' }, h('div', { class: 'extra-h' }, '補足'), it.extra.map((t) => h('p', {}, t)))
+    : null;
+
+  const nextLabel = ss.shown === 0 ? (clause ? '最初を見る' : '1文目を見る') : (clause ? '次へ' : '次の文');
   const pv = srs.preview(it.id, mode);
   const bar = allShown
     ? h('div', { class: 'actionbar' },
@@ -357,8 +440,8 @@ function renderStudy() {
       h('div', { class: 'actionbar-in' },
         h('button', { class: `btn sec${ss.hint ? ' on' : ''}`, 'aria-pressed': String(ss.hint), onclick: () => { ss.hint = !ss.hint; renderStudyInPlace(); } }, 'ヒント'),
         h('button', { class: 'btn sec', onclick: () => reveal(true) }, '全部'),
-        h('button', { class: 'btn primary', onclick: () => reveal() }, ss.shown === 0 ? '1文目を見る' : '次の文')),
-      h('div', { class: 'kbd-hint' }, 'Space: 次の文 / A: 全部 / H: ヒント'));
+        h('button', { class: 'btn primary', onclick: () => reveal() }, nextLabel)),
+      h('div', { class: 'kbd-hint' }, `Space: ${clause ? '次へ' : '次の文'} / A: 全部 / H: ヒント`));
 
   return h('div', {},
     topbar({
@@ -367,7 +450,7 @@ function renderStudy() {
       right: h('span', { style: 'width:44px' }),
     }),
     h('div', { class: 'meter' }, h('i', { style: `width:${(done / ss.total) * 100}%` })),
-    h('main', { class: 'wrap study' }, prompt, answer),
+    h('main', { class: 'wrap study' }, prompt, answer, extra),
     bar);
 }
 
@@ -438,8 +521,10 @@ function renderDetail() {
       h('div', { class: 'card detail' },
         h('div', { class: 'crumb', style: 'margin-bottom:6px' }, `${it.chapter}${it.section ? `〈${it.section}〉` : ''}　p.${it.page}`),
         h('div', { style: 'font-size:19px;font-weight:700;margin-bottom:14px;line-height:1.5' }, it.title),
+        it.note ? h('p', { class: 'p-note' }, it.note) : null,
         it.q.map((t) => h('p', { class: 'q' }, t)),
         it.a.map((t) => h('p', {}, t)),
+        it.extra ? h('div', { class: 'extra' }, h('div', { class: 'extra-h' }, '補足'), it.extra.map((t) => h('p', {}, t))) : null,
         h('div', { class: 'st-row' }, Object.entries(srs.MODES).map(([m, x]) => {
           const st = srs.status(it.id, m);
           return h('span', { class: `chip ${st}` }, `${x.short}：${statusText[st]}`);
@@ -474,6 +559,15 @@ function renderSettings() {
     topbar({ left: h('button', { class: 'icon-btn', 'aria-label': '戻る', onclick: () => go('home') }, icon('back')), title: '設定' }),
     h('main', { class: 'wrap' },
       h('section', { class: 'card' },
+        h('h2', {}, '表示'),
+        h('div', { class: 'field', style: 'margin-bottom:0' }, h('label', {}, 'テーマ（自動：端末の設定に合わせる）'),
+          seg([['system', '自動'], ['light', 'ライト'], ['dark', 'ダーク']], state.opts.theme, (v) => {
+            state.opts.theme = v;
+            saveOpts();
+            window.applyTheme();
+            render();
+          }))),
+      h('section', { class: 'card' },
         h('h2', {}, '進捗データ'),
         h('p', { class: 'small muted', style: 'margin-top:0' }, '進捗はこの端末のブラウザに保存されます。別の端末に移すときは、書き出したファイルをもう一方で読み込んでください（新しい記録が優先されます）。'),
         h('div', { class: 'row', style: 'flex-wrap:wrap' },
@@ -501,7 +595,7 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') quitStudy();
     return;
   }
-  const allShown = state.session.shown >= cur.lines.length;
+  const allShown = state.session.shown >= cur.units;
   if (e.key === 'Escape') return quitStudy();
   if (!allShown) {
     if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); reveal(); }
